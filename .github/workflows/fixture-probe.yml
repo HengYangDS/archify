@@ -64,10 +64,13 @@ jobs:
       - name: Provision
         shell: pwsh
         run: |
-          Write-Output "RUNNER_TEMP is $(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))).DriveFormat)"
+          $format = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))).DriveFormat
+          Write-Output "RUNNER_TEMP is $format"
           scripts/windows-path-fixtures.ps1 -NodeVersion '${{ matrix.slot }}'
           $written = Get-Content -LiteralPath $env:GITHUB_ENV | Select-String 'ARCHIFY_WINDOWS_8DOT3_ROOT='
-          if ("$written" -notmatch [regex]::Escape($env:RUNNER_TEMP)) { throw "Fixtures left RUNNER_TEMP: $written" }
+          $expected = if ($format -eq 'NTFS') { $env:RUNNER_TEMP } else { "$env:SystemDrive\archify-path-fixtures" }
+          Write-Output "PROBE-RESULT $format -> $written"
+          if ("$written" -notmatch [regex]::Escape($expected)) { throw "Fixtures not under ${expected}: $written" }
       - name: Clean up
         if: always()
         shell: pwsh
