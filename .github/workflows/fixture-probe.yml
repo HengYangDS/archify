@@ -1,0 +1,74 @@
+name: Windows fixture probe (fork only)
+on:
+  push:
+    branches: [probe/windows-fixtures-ntfs]
+  workflow_dispatch:
+jobs:
+  non-ntfs-temp:
+    # RUNNER_TEMP on a volume that refuses 8.3 aliases: the script must fall back to the system drive.
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [FAT32, exFAT, ReFS]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Attach a ${{ matrix.fs }} volume as R:
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'probe.vhdx'
+          $dp = Join-Path $env:RUNNER_TEMP 'probe-diskpart.txt'
+          Set-Content -LiteralPath $dp -Value @(
+            "create vdisk file=`"$vhd`" maximum=2048 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            'attach vdisk',
+            'create partition primary',
+            'assign letter=R'
+          )
+          diskpart /s $dp
+          if ($LASTEXITCODE -ne 0) { throw "diskpart exited $LASTEXITCODE" }
+          Format-Volume -DriveLetter R -FileSystem '${{ matrix.fs }}' -Confirm:$false -Force | Out-Null
+          New-Item -ItemType Directory -Path 'R:\temp' | Out-Null
+          Write-Output "R: is $(([IO.DriveInfo]::new('R:\')).DriveFormat)"
+      - name: Provision with RUNNER_TEMP on R:
+        shell: pwsh
+        run: |
+          $env:RUNNER_TEMP = 'R:\temp'
+          scripts/windows-path-fixtures.ps1 -NodeVersion 'probe'
+          $written = Get-Content -LiteralPath $env:GITHUB_ENV | Select-String 'ARCHIFY_WINDOWS_8DOT3_ROOT='
+          Write-Output "GITHUB_ENV: $written"
+          if ("$written" -notmatch [regex]::Escape("$env:SystemDrive\archify-path-fixtures")) { throw 'Fixtures did not fall back to the system drive.' }
+      - name: Show the fixture variables the tests will read
+        shell: pwsh
+        run: |
+          Get-ChildItem env:ARCHIFY_WINDOWS_* | ForEach-Object { "$($_.Name)=$($_.Value)" }
+          if (-not [IO.Directory]::Exists($env:ARCHIFY_WINDOWS_8DOT3_SHORT_ROOT)) { throw '8.3 alias missing' }
+      - name: Clean up with RUNNER_TEMP on R:
+        if: always()
+        shell: pwsh
+        run: |
+          $env:RUNNER_TEMP = 'R:\temp'
+          scripts/windows-path-fixtures.ps1 -NodeVersion 'probe' -Cleanup
+          $left = Join-Path $env:SystemDrive "archify-path-fixtures\archify-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-nodeprobe"
+          if (Test-Path -LiteralPath $left) { throw "Cleanup left $left" }
+          if (Get-SmbShare -Name "archify-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-nodeprobe" -ErrorAction SilentlyContinue) { throw 'Cleanup left the SMB share' }
+  ntfs-temp:
+    # The usual case: RUNNER_TEMP on NTFS keeps the fixtures there.
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Provision
+        shell: pwsh
+        run: |
+          Write-Output "RUNNER_TEMP is $(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))).DriveFormat)"
+          scripts/windows-path-fixtures.ps1 -NodeVersion '${{ matrix.slot }}'
+          $written = Get-Content -LiteralPath $env:GITHUB_ENV | Select-String 'ARCHIFY_WINDOWS_8DOT3_ROOT='
+          if ("$written" -notmatch [regex]::Escape($env:RUNNER_TEMP)) { throw "Fixtures left RUNNER_TEMP: $written" }
+      - name: Clean up
+        if: always()
+        shell: pwsh
+        run: scripts/windows-path-fixtures.ps1 -NodeVersion '${{ matrix.slot }}' -Cleanup
