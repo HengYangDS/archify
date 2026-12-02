@@ -13,7 +13,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Attach a ${{ matrix.fs }} volume as R:
+      - name: "Attach a ${{ matrix.fs }} volume as R:"
         shell: pwsh
         run: |
           $vhd = Join-Path $env:RUNNER_TEMP 'probe.vhdx'
@@ -30,7 +30,7 @@ jobs:
           Format-Volume -DriveLetter R -FileSystem '${{ matrix.fs }}' -Confirm:$false -Force | Out-Null
           New-Item -ItemType Directory -Path 'R:\temp' | Out-Null
           Write-Output "R: is $(([IO.DriveInfo]::new('R:\')).DriveFormat)"
-      - name: Provision with RUNNER_TEMP on R:
+      - name: "Provision with RUNNER_TEMP on R:"
         shell: pwsh
         run: |
           $env:RUNNER_TEMP = 'R:\temp'
@@ -43,7 +43,7 @@ jobs:
         run: |
           Get-ChildItem env:ARCHIFY_WINDOWS_* | ForEach-Object { "$($_.Name)=$($_.Value)" }
           if (-not [IO.Directory]::Exists($env:ARCHIFY_WINDOWS_8DOT3_SHORT_ROOT)) { throw '8.3 alias missing' }
-      - name: Clean up with RUNNER_TEMP on R:
+      - name: "Clean up with RUNNER_TEMP on R:"
         if: always()
         shell: pwsh
         run: |
