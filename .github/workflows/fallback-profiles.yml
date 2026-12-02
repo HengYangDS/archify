@@ -1,0 +1,65 @@
+name: Windows fallback profiles (fork only)
+on:
+  push:
+    branches: [probe/windows-fixtures-ntfs]
+  workflow_dispatch:
+jobs:
+  fallback-profiles:
+    # Run the two profiles that need tt-a1i/archify as origin with the fixtures forced onto the system drive.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node-version: 22
+            profile: --controlled
+          - node-version: 24
+            profile: --smoke
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          package-manager-cache: false
+          node-version: ${{ matrix.node-version }}
+      - uses: ./.github/actions/setup-pnpm
+      - name: Install test dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Point origin at the upstream repository (runner only)
+        shell: bash
+        run: git remote set-url origin https://github.com/tt-a1i/archify
+      - name: "Attach a FAT32 volume as R:"
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'probe.vhdx'
+          $dp = Join-Path $env:RUNNER_TEMP 'probe-diskpart.txt'
+          Set-Content -LiteralPath $dp -Value @(
+            "create vdisk file=`"$vhd`" maximum=2048 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            'attach vdisk',
+            'create partition primary',
+            'assign letter=R'
+          )
+          diskpart /s $dp
+          if ($LASTEXITCODE -ne 0) { throw "diskpart exited $LASTEXITCODE" }
+          Format-Volume -DriveLetter R -FileSystem FAT32 -Confirm:$false -Force | Out-Null
+          New-Item -ItemType Directory -Path 'R:\temp' | Out-Null
+      - name: Provision fixtures with RUNNER_TEMP on FAT32
+        id: windows-path-fixtures
+        shell: pwsh
+        run: |
+          $env:RUNNER_TEMP = 'R:\temp'
+          scripts/windows-path-fixtures.ps1 -NodeVersion '${{ matrix.node-version }}'
+      - name: Verify maintained Windows path contracts
+        run: |
+          Write-Output "8.3 root: $env:ARCHIFY_WINDOWS_8DOT3_ROOT"
+          if ($env:ARCHIFY_WINDOWS_8DOT3_ROOT -notlike "$env:SystemDrive\archify-path-fixtures\*") { throw 'Fixtures are not on the fallback path.' }
+          node scripts/run-windows-path-tests.mjs ${{ matrix.profile }}
+        env:
+          ARCHIFY_REQUIRE_WINDOWS_8DOT3: '1'
+          ARCHIFY_REQUIRE_WINDOWS_REAL_PATHS: '1'
+      - name: Clean up controlled Windows path fixtures
+        if: ${{ always() && steps.windows-path-fixtures.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          $env:RUNNER_TEMP = 'R:\temp'
+          scripts/windows-path-fixtures.ps1 -NodeVersion '${{ matrix.node-version }}' -Cleanup

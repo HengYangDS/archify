@@ -1,7 +1,5 @@
 name: Windows fixture probe (fork only)
 on:
-  push:
-    branches: [probe/windows-fixtures-ntfs]
   workflow_dispatch:
 jobs:
   non-ntfs-temp:
